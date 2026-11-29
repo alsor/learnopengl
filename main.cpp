@@ -19,6 +19,7 @@ void renderCube();
 void renderSkybox();
 void renderPlane();
 void renderQuad();
+void renderQuadWithTangents();
 void printCameraSetup();
 
 const unsigned int SCREEN_WIDTH = 900;
@@ -694,6 +695,87 @@ void renderPointLightShadowsScene(PointLightShadowsScene scene)
     renderCube();
 }
 
+struct NormalMappingScene
+{
+    unsigned int brickwallTexture;
+    unsigned int brickwallNormalMap;
+    Shader lightCubeShader;
+    Shader shader;
+};
+
+NormalMappingScene setupNormalMappingScene()
+{
+    glEnable(GL_DEPTH_TEST);
+
+    lightPos = glm::vec3(0.0f, 0.0f, 1.0f);
+    yaw = -61.7;
+    pitch = -9.89999;
+    cameraPos = glm::vec3(-1.82168f, 0.629387f, 3.94418f);
+    cameraFront = glm::normalize(glm::vec3(0.467029f, -0.171929f, -0.867366f));
+
+    unsigned int brickwallTexture = loadTexture("../resources/brickwall.jpg");
+    unsigned int brickwallNormalMap = loadTexture("../resources/brickwall_normal.jpg");
+
+    Shader lightCubeShader("../resources/light_cube.vs", "../resources/light_cube.fs");
+    Shader shader("../resources/point_light_with_normal_mapping.vs", "../resources/point_light_with_normal_mapping.fs");
+    shader.use();
+    shader.setInt("material.texture_diffuse1", 0);
+    shader.setInt("material.texture_normal1", 1);
+
+    struct NormalMappingScene result = {
+        .brickwallTexture = brickwallTexture,
+        .brickwallNormalMap = brickwallNormalMap,
+        .lightCubeShader = lightCubeShader,
+        .shader = shader};
+    return result;
+}
+
+void renderNormalMappingScene(NormalMappingScene scene)
+{
+    lightPos.x = sin(elapsedTime * 1.0f) * 2.0f;
+    lightPos.y = cos(elapsedTime * 1.0f) * 2.0f;
+
+    glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCREEN_WIDTH / (float)SCREEN_HEIGHT, NEAR_PLANE, FAR_PLANE);
+    glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
+    scene.shader.use();
+    scene.shader.setMat4("projection", projection);
+    scene.shader.setMat4("view", view);
+    scene.shader.setVec3("viewPos", cameraPos);
+    // point light 1
+    scene.shader.setVec3("lightPos", lightPos);
+    scene.shader.setVec3("pointLights[0].ambient", 0.05f);
+    scene.shader.setVec3("pointLights[0].diffuse", 0.95f);
+    scene.shader.setVec3("pointLights[0].specular", 0.7f, 0.7f, 0.7f);
+
+    glm::mat4 model = glm::mat4(1.0f);
+    model = glm::translate(model, glm::vec3(0.0, 0.0, -1.0));
+    model = glm::rotate(model, glm::radians(sin(elapsedTime * 1.5f) * 20.0f), glm::normalize(glm::vec3(0.0, 1.0, 0.0)));
+    // model = glm::scale(model, glm::vec3(0.2));
+    scene.shader.setMat4("model", model);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, scene.brickwallTexture);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, scene.brickwallNormalMap);
+
+    renderQuadWithTangents();
+
+    // point light representation
+    scene.lightCubeShader.use();
+    scene.lightCubeShader.setMat4("projection", projection);
+    scene.lightCubeShader.setMat4("view", view);
+    scene.lightCubeShader.setVec3("lightColor", glm::vec3(1.0f));
+    scene.lightCubeShader.use();
+    model = glm::mat4(1.0f);
+    model = glm::translate(model, glm::vec3(lightPos));
+    model = glm::scale(model, glm::vec3(0.2f));
+    scene.lightCubeShader.setMat4("model", model);
+    renderCube();
+}
+
 int main()
 {
     // Create window
@@ -726,7 +808,7 @@ int main()
         return -1;
     }
 
-    stbi_set_flip_vertically_on_load(true);
+    // stbi_set_flip_vertically_on_load(true);
 
     // int nrAttributes;
     // glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &nrAttributes);
@@ -740,7 +822,8 @@ int main()
     // Scene1 scene = setupScene1();
     // PlanetAndAsteroids scene = setupPlanetAndAsteroids();
     // DirectionalLightShadowsScene scene = setupDirectionalLightShadowsScene();
-    PointLightShadowsScene scene = setupPointLightShadowsScene();
+    // PointLightShadowsScene scene = setupPointLightShadowsScene();
+    NormalMappingScene scene = setupNormalMappingScene();
 
     // Render loop
     while (!glfwWindowShouldClose(window))
@@ -766,7 +849,8 @@ int main()
         // renderScene1(scene);
         // renderPlanetAndAsteroids(scene);
         // renderDirectionalLightShadowsScene(scene);
-        renderPointLightShadowsScene(scene);
+        // renderPointLightShadowsScene(scene);
+        renderNormalMappingScene(scene);
 
         glfwSwapBuffers(window);
         glfwPollEvents();
@@ -906,8 +990,8 @@ unsigned int loadTexture(char const *path)
         glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
         glGenerateMipmap(GL_TEXTURE_2D);
 
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, format == GL_RGBA ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, format == GL_RGBA ? GL_CLAMP_TO_EDGE : GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
@@ -1212,6 +1296,92 @@ void renderQuad()
     }
     glBindVertexArray(quadVAO);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glBindVertexArray(0);
+}
+
+unsigned int quadWithTangentsVAO;
+unsigned int quadWithTangentsVBO;
+void renderQuadWithTangents()
+{
+    if (quadWithTangentsVAO == 0)
+    {
+        // positions
+        glm::vec3 pos1(-1.0f, 1.0f, 0.0f);
+        glm::vec3 pos2(-1.0f, -1.0f, 0.0f);
+        glm::vec3 pos3(1.0f, -1.0f, 0.0f);
+        glm::vec3 pos4(1.0f, 1.0f, 0.0f);
+        // texture coordinates
+        glm::vec2 uv1(0.0f, 1.0f);
+        glm::vec2 uv2(0.0f, 0.0f);
+        glm::vec2 uv3(1.0f, 0.0f);
+        glm::vec2 uv4(1.0f, 1.0f);
+        // normal vector
+        glm::vec3 nm(0.0f, 0.0f, 1.0f);
+
+        // calculate tangent/bitangent
+        glm::vec3 tangent1, bitangent1;
+        glm::vec3 tangent2, bitangent2;
+
+        // triangle 1
+        glm::vec3 edge1 = pos2 - pos1;
+        glm::vec3 edge2 = pos3 - pos1;
+        glm::vec2 deltaUV1 = uv2 - uv1;
+        glm::vec2 deltaUV2 = uv3 - uv1;
+
+        float f = 1.0f / (deltaUV1.x * deltaUV2.y - deltaUV2.x * deltaUV1.y);
+
+        tangent1.x = f * (deltaUV2.y * edge1.x - deltaUV1.y * edge2.x);
+        tangent1.y = f * (deltaUV2.y * edge1.y - deltaUV1.y * edge2.y);
+        tangent1.z = f * (deltaUV2.y * edge1.z - deltaUV1.y * edge2.z);
+
+        bitangent1.x = f * (-deltaUV2.x * edge1.x + deltaUV1.x * edge2.x);
+        bitangent1.y = f * (-deltaUV2.x * edge1.y + deltaUV1.x * edge2.y);
+        bitangent1.z = f * (-deltaUV2.x * edge1.z + deltaUV1.x * edge2.z);
+
+        // triangle 2
+        edge1 = pos3 - pos1;
+        edge2 = pos4 - pos1;
+        deltaUV1 = uv3 - uv1;
+        deltaUV2 = uv4 - uv1;
+
+        f = 1.0f / (deltaUV1.x * deltaUV2.y - deltaUV2.x * deltaUV1.y);
+
+        tangent2.x = f * (deltaUV2.y * edge1.x - deltaUV1.y * edge2.x);
+        tangent2.y = f * (deltaUV2.y * edge1.y - deltaUV1.y * edge2.y);
+        tangent2.z = f * (deltaUV2.y * edge1.z - deltaUV1.y * edge2.z);
+
+        bitangent2.x = f * (-deltaUV2.x * edge1.x + deltaUV1.x * edge2.x);
+        bitangent2.y = f * (-deltaUV2.x * edge1.y + deltaUV1.x * edge2.y);
+        bitangent2.z = f * (-deltaUV2.x * edge1.z + deltaUV1.x * edge2.z);
+
+        // setup buffers
+        float quadVertices[] = {
+            pos1.x, pos1.y, pos1.z, nm.x, nm.y, nm.z, uv1.x, uv1.y, tangent1.x, tangent1.y, tangent1.z, bitangent1.x, bitangent1.y, bitangent1.z,
+            pos2.x, pos2.y, pos2.z, nm.x, nm.y, nm.z, uv2.x, uv2.y, tangent1.x, tangent1.y, tangent1.z, bitangent1.x, bitangent1.y, bitangent1.z,
+            pos3.x, pos3.y, pos3.z, nm.x, nm.y, nm.z, uv3.x, uv3.y, tangent1.x, tangent1.y, tangent1.z, bitangent1.x, bitangent1.y, bitangent1.z,
+
+            pos1.x, pos1.y, pos1.z, nm.x, nm.y, nm.z, uv1.x, uv1.y, tangent2.x, tangent2.y, tangent2.z, bitangent2.x, bitangent2.y, bitangent2.z,
+            pos3.x, pos3.y, pos3.z, nm.x, nm.y, nm.z, uv3.x, uv3.y, tangent2.x, tangent2.y, tangent2.z, bitangent2.x, bitangent2.y, bitangent2.z,
+            pos4.x, pos4.y, pos4.z, nm.x, nm.y, nm.z, uv4.x, uv4.y, tangent2.x, tangent2.y, tangent2.z, bitangent2.x, bitangent2.y, bitangent2.z};
+
+        glGenVertexArrays(1, &quadWithTangentsVAO);
+        glGenBuffers(1, &quadWithTangentsVBO);
+        glBindVertexArray(quadWithTangentsVAO);
+        glBindBuffer(GL_ARRAY_BUFFER, quadWithTangentsVBO);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(quadVertices), quadVertices, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 14 * sizeof(float), (void *)0);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 14 * sizeof(float), (void *)(3 * sizeof(float)));
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 14 * sizeof(float), (void *)(6 * sizeof(float)));
+        glEnableVertexAttribArray(3);
+        glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, 14 * sizeof(float), (void *)(8 * sizeof(float)));
+        glEnableVertexAttribArray(4);
+        glVertexAttribPointer(4, 3, GL_FLOAT, GL_FALSE, 14 * sizeof(float), (void *)(11 * sizeof(float)));
+    }
+    glBindVertexArray(quadWithTangentsVAO);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
     glBindVertexArray(0);
 }
 
