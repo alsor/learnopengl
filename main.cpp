@@ -25,7 +25,8 @@ void printCameraSetup();
 const unsigned int SCREEN_WIDTH = 900;
 const unsigned int SCREEN_HEIGHT = 900;
 const float NEAR_PLANE = 0.1f;
-const float FAR_PLANE = 1000.0f;
+const float FAR_PLANE = 100.0f;
+const unsigned int SHADOW_WIDTH = 2048, SHADOW_HEIGHT = 2048;
 
 float deltaTime = 0.0f;
 float lastFrame = 0.0f;
@@ -336,7 +337,6 @@ struct DirectionalLightShadowsScene
     Shader debugQuadShader;
 };
 
-const unsigned int SHADOW_WIDTH = 2048, SHADOW_HEIGHT = 2048;
 DirectionalLightShadowsScene setupDirectionalLightShadowsScene()
 {
     lightPos = glm::vec3(-2.0f, 4.0f, -1.0f);
@@ -776,6 +776,152 @@ void renderNormalMappingScene(NormalMappingScene scene)
     renderCube();
 }
 
+struct SingleModelScene
+{
+    unsigned int depthMapFBO;
+    unsigned int depthCubemap;
+    Model model;
+    Shader shader;
+    Shader shadowMapShader;
+    Shader lightCubeShader;
+};
+
+SingleModelScene setupSingleModelScene()
+{
+    lightPos = glm::vec3(0.0f, 0.0f, 2.5f);
+    yaw = -61.7;
+    pitch = -9.89999;
+    cameraPos = glm::vec3(-1.82168f, 0.629387f, 3.94418f);
+    cameraFront = glm::normalize(glm::vec3(0.467029f, -0.171929f, -0.867366f));
+
+    stbi_set_flip_vertically_on_load(true);
+
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    // glEnable(GL_BLEND);
+    // glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_FRAMEBUFFER_SRGB);
+
+    unsigned int depthMapFBO;
+    glGenFramebuffers(1, &depthMapFBO);
+
+    unsigned int depthCubemap;
+    glGenTextures(1, &depthCubemap);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, depthCubemap);
+    for (unsigned int i = 0; i < 6; i++)
+    {
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_DEPTH_COMPONENT,
+                     SHADOW_WIDTH, SHADOW_HEIGHT, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+    }
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+
+    // framebuffer to render shadow map into
+    glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+    glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthCubemap, 0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    Model model("../resources/backpack/backpack.obj");
+    Shader shader("../resources/point_light_with_specular_normal_and_shadows.vs", "../resources/point_light_with_specular_normal_and_shadows.fs");
+    // Shader shader("../resources/point_light_only.vs", "../resources/point_light_only.fs");
+    Shader shadowMapShader("../resources/shadow_cubemap.vs", "../resources/shadow_cubemap.fs", "../resources/shadow_cubemap.gs");
+    Shader lightCubeShader("../resources/light_cube.vs", "../resources/light_cube.fs");
+
+    struct SingleModelScene result = {
+        .depthMapFBO = depthMapFBO,
+        .depthCubemap = depthCubemap,
+        .model = model,
+        .shader = shader,
+        .shadowMapShader = shadowMapShader,
+        .lightCubeShader = lightCubeShader};
+    return result;
+}
+
+void renderSingleModelScene(SingleModelScene &scene)
+{
+    // lightPos.x = sin(elapsedTime * 0.2f) * 2.0f;
+    // lightPos.y = cos(elapsedTime * 0.2f) * 2.0f;
+
+    // shadow map pass
+    float aspect = (float)SHADOW_WIDTH / (float)SHADOW_HEIGHT;
+    float near_plane = 0.1f;
+    float far_plane = 15.0f;
+    glm::mat4 shadowProj = glm::perspective(glm::radians(90.0f), aspect, near_plane, far_plane);
+    std::vector<glm::mat4> shadowTransforms;
+    shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3(1.0, 0.0, 0.0), glm::vec3(0.0, -1.0, 0.0)));
+    shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3(-1.0, 0.0, 0.0), glm::vec3(0.0, -1.0, 0.0)));
+    shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3(0.0, 1.0, 0.0), glm::vec3(0.0, 0.0, 1.0)));
+    shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3(0.0, -1.0, 0.0), glm::vec3(0.0, 0.0, -1.0)));
+    shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3(0.0, 0.0, 1.0), glm::vec3(0.0, -1.0, 0.0)));
+    shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3(0.0, 0.0, -1.0), glm::vec3(0.0, -1.0, 0.0)));
+
+    glViewport(0, 0, SHADOW_WIDTH, SHADOW_HEIGHT);
+    glBindFramebuffer(GL_FRAMEBUFFER, scene.depthMapFBO);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    scene.shadowMapShader.use();
+    for (unsigned int i = 0; i < 6; ++i)
+        scene.shadowMapShader.setMat4("shadowMatrices[" + std::to_string(i) + "]", shadowTransforms[i]);
+    scene.shadowMapShader.setVec3("lightPos", lightPos);
+    scene.shadowMapShader.setFloat("far_plane", far_plane);
+
+    // model matrix used for both passees (shadow map and scene itself)
+    glm::mat4 model = glm::mat4(1.0f);
+    model = glm::scale(model, glm::vec3(0.5f));
+    model = glm::translate(model, glm::vec3(0.0f, 0.0f, 0.0f));
+    model = glm::rotate(model, (float)elapsedTime * 0.3f, glm::vec3(0.0, 1.0, 0.0));
+    model = glm::rotate(model, (float)elapsedTime * 1.1f, glm::vec3(1.0, 0.0, 0.0));
+    model = glm::rotate(model, (float)elapsedTime * 0.5f, glm::vec3(0.0, 0.0, 1.0));
+
+    scene.shadowMapShader.setMat4("model", model);
+    scene.model.Draw(scene.shadowMapShader);
+
+    // reset for rendering to screen
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, SCREEN_WIDTH * 2, SCREEN_HEIGHT * 2);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCREEN_WIDTH / (float)SCREEN_HEIGHT, NEAR_PLANE, FAR_PLANE);
+    glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
+
+    scene.shader.use();
+    scene.shader.setMat4("projection", projection);
+    scene.shader.setMat4("view", view);
+    scene.shader.setVec3("viewPos", cameraPos);
+    scene.shader.setFloat("far_plane", far_plane);
+    scene.shader.setFloat("material.shininess", 64.0f);
+
+    // point light 1
+    scene.shader.setVec3("lightPos", lightPos);
+    scene.shader.setVec3("lightAmbient", 0.1f);
+    scene.shader.setVec3("lightDiffuse", 0.9f);
+    scene.shader.setVec3("lightSpecular", 0.9f);
+
+    scene.shader.setMat4("model", model);
+    // bind shadow map
+    scene.shader.setInt("shadowMap", 10);
+    glActiveTexture(GL_TEXTURE10);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, scene.depthCubemap);
+    scene.model.Draw(scene.shader);
+
+    // point light representation
+    scene.lightCubeShader.use();
+    scene.lightCubeShader.setMat4("projection", projection);
+    scene.lightCubeShader.setMat4("view", view);
+    scene.lightCubeShader.setVec3("lightColor", glm::vec3(1.0f));
+    scene.lightCubeShader.use();
+    model = glm::mat4(1.0f);
+    model = glm::translate(model, glm::vec3(lightPos));
+    model = glm::scale(model, glm::vec3(0.2f));
+    scene.lightCubeShader.setMat4("model", model);
+    renderCube();
+}
+
 int main()
 {
     // Create window
@@ -823,7 +969,8 @@ int main()
     // PlanetAndAsteroids scene = setupPlanetAndAsteroids();
     // DirectionalLightShadowsScene scene = setupDirectionalLightShadowsScene();
     // PointLightShadowsScene scene = setupPointLightShadowsScene();
-    NormalMappingScene scene = setupNormalMappingScene();
+    // NormalMappingScene scene = setupNormalMappingScene();
+    SingleModelScene scene = setupSingleModelScene();
 
     // Render loop
     while (!glfwWindowShouldClose(window))
@@ -850,7 +997,8 @@ int main()
         // renderPlanetAndAsteroids(scene);
         // renderDirectionalLightShadowsScene(scene);
         // renderPointLightShadowsScene(scene);
-        renderNormalMappingScene(scene);
+        // renderNormalMappingScene(scene);
+        renderSingleModelScene(scene);
 
         glfwSwapBuffers(window);
         glfwPollEvents();
