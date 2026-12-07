@@ -39,8 +39,8 @@ void main()
     float spec = pow(max(dot(normal, halfwayDir), 0.0), material.shininess);
     // attenuation
     float distance = length(TangentLightPos - TangentFragPos);
-    float attenuation = 1.0 / (distance * distance);
-    // float attenuation = 1.0 / distance;
+    // float attenuation = 1.0 / (distance * distance);
+    float attenuation = 1.0 / distance;
 
     vec3 ambient = lightAmbient * texture(material.texture_diffuse1, TexCoords).rgb;
     vec3 diffuse = lightDiffuse * diff * texture(material.texture_diffuse1, TexCoords).rgb;
@@ -86,6 +86,8 @@ void main()
     // FragColor = vec4(vec3(currentDepth / 50.0), 1.0);
     // FragColor = vec4(vec3(closestDepth / far_plane), 1.0);
     // FragColor = vec4(vec3(texture(shadowMap, fragToLight).r), 1.0);
+    // FragColor = vec4(texture(material.texture_specular1, TexCoords).rgb, 1.0);
+    // FragColor = vec4(texture(material.texture_normal1, TexCoords).rgb, 1.0);
 
     FragColor = vec4((ambient + (1.0 - shadow) * (diffuse + specular)), 1.0);
 }

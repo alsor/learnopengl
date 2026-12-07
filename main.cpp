@@ -788,7 +788,7 @@ struct SingleModelScene
 
 SingleModelScene setupSingleModelScene()
 {
-    lightPos = glm::vec3(0.0f, 0.0f, 2.5f);
+    lightPos = glm::vec3(0.0f, 0.0f, 1.5f);
     yaw = -61.7;
     pitch = -9.89999;
     cameraPos = glm::vec3(-1.82168f, 0.629387f, 3.94418f);
@@ -844,8 +844,8 @@ SingleModelScene setupSingleModelScene()
 
 void renderSingleModelScene(SingleModelScene &scene)
 {
-    // lightPos.x = sin(elapsedTime * 0.2f) * 2.0f;
-    // lightPos.y = cos(elapsedTime * 0.2f) * 2.0f;
+    lightPos.x = sin(elapsedTime * 0.2f) * 2.0f;
+    lightPos.y = cos(elapsedTime * 0.2f) * 2.0f;
 
     // shadow map pass
     float aspect = (float)SHADOW_WIDTH / (float)SHADOW_HEIGHT;
@@ -874,8 +874,8 @@ void renderSingleModelScene(SingleModelScene &scene)
     model = glm::scale(model, glm::vec3(0.5f));
     model = glm::translate(model, glm::vec3(0.0f, 0.0f, 0.0f));
     model = glm::rotate(model, (float)elapsedTime * 0.3f, glm::vec3(0.0, 1.0, 0.0));
-    model = glm::rotate(model, (float)elapsedTime * 1.1f, glm::vec3(1.0, 0.0, 0.0));
-    model = glm::rotate(model, (float)elapsedTime * 0.5f, glm::vec3(0.0, 0.0, 1.0));
+    // model = glm::rotate(model, (float)elapsedTime * 1.1f, glm::vec3(1.0, 0.0, 0.0));
+    // model = glm::rotate(model, (float)elapsedTime * 0.5f, glm::vec3(0.0, 0.0, 1.0));
 
     scene.shadowMapShader.setMat4("model", model);
     scene.model.Draw(scene.shadowMapShader);
@@ -900,7 +900,7 @@ void renderSingleModelScene(SingleModelScene &scene)
     scene.shader.setVec3("lightPos", lightPos);
     scene.shader.setVec3("lightAmbient", 0.1f);
     scene.shader.setVec3("lightDiffuse", 0.9f);
-    scene.shader.setVec3("lightSpecular", 0.9f);
+    scene.shader.setVec3("lightSpecular", 1.0f);
 
     scene.shader.setMat4("model", model);
     // bind shadow map
@@ -908,6 +908,98 @@ void renderSingleModelScene(SingleModelScene &scene)
     glActiveTexture(GL_TEXTURE10);
     glBindTexture(GL_TEXTURE_CUBE_MAP, scene.depthCubemap);
     scene.model.Draw(scene.shader);
+
+    // point light representation
+    scene.lightCubeShader.use();
+    scene.lightCubeShader.setMat4("projection", projection);
+    scene.lightCubeShader.setMat4("view", view);
+    scene.lightCubeShader.setVec3("lightColor", glm::vec3(1.0f));
+    scene.lightCubeShader.use();
+    model = glm::mat4(1.0f);
+    model = glm::translate(model, glm::vec3(lightPos));
+    model = glm::scale(model, glm::vec3(0.2f));
+    scene.lightCubeShader.setMat4("model", model);
+    renderCube();
+}
+
+struct ParallaxMappingScene
+{
+    unsigned int bricks2DiffuseMap;
+    unsigned int bricks2NormalMap;
+    unsigned int bricks2DepthMap;
+    Shader lightCubeShader;
+    Shader shader;
+};
+
+ParallaxMappingScene setupParallaxMappingScene()
+{
+    glEnable(GL_DEPTH_TEST);
+
+    lightPos = glm::vec3(0.0f, 0.0f, 1.0f);
+    yaw = -61.7;
+    pitch = -9.89999;
+    cameraPos = glm::vec3(-1.82168f, 0.629387f, 3.94418f);
+    cameraFront = glm::normalize(glm::vec3(0.467029f, -0.171929f, -0.867366f));
+
+    // unsigned int bricks2DiffuseMap = loadTexture("../resources/textures/bricks2.jpg");
+    // unsigned int bricks2NormalMap = loadTexture("../resources/textures/bricks2_normal.jpg");
+    // unsigned int bricks2DepthMap = loadTexture("../resources/textures/bricks2_disp.jpg");
+    unsigned int bricks2DiffuseMap = loadTexture("../resources/textures/wood.png");
+    unsigned int bricks2NormalMap = loadTexture("../resources/textures/toy_box_normal.png");
+    unsigned int bricks2DepthMap = loadTexture("../resources/textures/toy_box_disp.png");
+
+    Shader lightCubeShader("../resources/light_cube.vs", "../resources/light_cube.fs");
+    // Shader shader("../resources/point_light_with_normal_mapping.vs", "../resources/point_light_with_normal_mapping.fs");
+    Shader shader("../resources/point_light_with_normal_and_parallax_mapping.vs", "../resources/point_light_with_normal_and_parallax_mapping.fs");
+    shader.use();
+    shader.setFloat("height_scale", 0.12f);
+    shader.setInt("material.texture_diffuse1", 0);
+    shader.setInt("material.texture_normal1", 1);
+    shader.setInt("material.texture_depth1", 2);
+
+    struct ParallaxMappingScene result = {
+        .bricks2DiffuseMap = bricks2DiffuseMap,
+        .bricks2NormalMap = bricks2NormalMap,
+        .bricks2DepthMap = bricks2DepthMap,
+        .lightCubeShader = lightCubeShader,
+        .shader = shader};
+    return result;
+}
+
+void renderParallaxMappingScene(ParallaxMappingScene &scene)
+{
+    lightPos.x = sin(elapsedTime * 1.0f) * 2.0f;
+    lightPos.y = cos(elapsedTime * 1.0f) * 2.0f;
+
+    glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCREEN_WIDTH / (float)SCREEN_HEIGHT, NEAR_PLANE, FAR_PLANE);
+    glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
+    scene.shader.use();
+    scene.shader.setMat4("projection", projection);
+    scene.shader.setMat4("view", view);
+    scene.shader.setVec3("viewPos", cameraPos);
+    // point light 1
+    scene.shader.setVec3("lightPos", lightPos);
+    scene.shader.setVec3("pointLights[0].ambient", 0.05f);
+    scene.shader.setVec3("pointLights[0].diffuse", 0.95f);
+    scene.shader.setVec3("pointLights[0].specular", 0.7f, 0.7f, 0.7f);
+
+    glm::mat4 model = glm::mat4(1.0f);
+    model = glm::translate(model, glm::vec3(0.0, 0.0, -1.0));
+    model = glm::scale(model, glm::vec3(1.5f));
+    model = glm::rotate(model, glm::radians(sin(elapsedTime * 1.5f) * 20.0f), glm::normalize(glm::vec3(0.0, 1.0, 0.0)));
+    scene.shader.setMat4("model", model);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, scene.bricks2DiffuseMap);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, scene.bricks2NormalMap);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, scene.bricks2DepthMap);
+
+    renderQuadWithTangents();
 
     // point light representation
     scene.lightCubeShader.use();
@@ -945,7 +1037,7 @@ int main()
     glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
     glfwSetCursorPosCallback(window, mouse_callback);
     glfwSetScrollCallback(window, scroll_callback);
-    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    // glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
     {
@@ -970,7 +1062,8 @@ int main()
     // DirectionalLightShadowsScene scene = setupDirectionalLightShadowsScene();
     // PointLightShadowsScene scene = setupPointLightShadowsScene();
     // NormalMappingScene scene = setupNormalMappingScene();
-    SingleModelScene scene = setupSingleModelScene();
+    ParallaxMappingScene scene = setupParallaxMappingScene();
+    // SingleModelScene scene = setupSingleModelScene();
 
     // Render loop
     while (!glfwWindowShouldClose(window))
@@ -998,7 +1091,8 @@ int main()
         // renderDirectionalLightShadowsScene(scene);
         // renderPointLightShadowsScene(scene);
         // renderNormalMappingScene(scene);
-        renderSingleModelScene(scene);
+        renderParallaxMappingScene(scene);
+        // renderSingleModelScene(scene);
 
         glfwSwapBuffers(window);
         glfwPollEvents();
