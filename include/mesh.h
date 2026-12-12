@@ -44,7 +44,7 @@ public:
 
         setupMesh();
 
-        cout << "Loaded mesh with " << this->vertices.size() << " vertices " << (this->indices.size() / 3) << " triangles" << endl;
+        // cout << "Loaded mesh with " << this->vertices.size() << " vertices " << (this->indices.size() / 3) << " triangles" << endl;
     }
 
     void Draw(Shader &shader)

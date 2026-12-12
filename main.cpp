@@ -24,6 +24,8 @@ void printCameraSetup();
 
 const unsigned int SCREEN_WIDTH = 900;
 const unsigned int SCREEN_HEIGHT = 900;
+const unsigned int BUFFER_WIDTH = SCREEN_WIDTH * 2;
+const unsigned int BUFFER_HEIGHT = SCREEN_HEIGHT * 2;
 const float NEAR_PLANE = 0.1f;
 const float FAR_PLANE = 100.0f;
 const unsigned int SHADOW_WIDTH = 2048, SHADOW_HEIGHT = 2048;
@@ -38,10 +40,10 @@ float lastY = SCREEN_HEIGHT / 2.0f;
 bool firstMouse = true;
 
 // camera setup
-float yaw = -68.5;
-float pitch = -37;
-glm::vec3 cameraPos = glm::vec3(-3.15382f, 7.52993f, 8.44137f);
-glm::vec3 cameraFront = glm::normalize(glm::vec3(0.292701f, -0.601815f, -0.743065f));
+float yaw = -90.0;
+float pitch = 0.0;
+glm::vec3 cameraPos = glm::vec3(0.0f, 0.0f, 2.0f);
+glm::vec3 cameraFront = glm::normalize(glm::vec3(0.0f, 0.0f, -1.0f));
 
 float fov = 45.0;
 glm::vec3 cameraUp = glm::vec3(0.0f, 1.0f, 0.0f);
@@ -1014,6 +1016,160 @@ void renderParallaxMappingScene(ParallaxMappingScene &scene)
     renderCube();
 }
 
+struct DeferredShadingScene
+{
+    unsigned int gBuffer;
+    unsigned int gPosition;
+    unsigned int gNormal;
+    unsigned int gAlbedoSpec;
+    Model backpackModel;
+    Shader geometryPassShader;
+    Shader lightingPassShader;
+    Shader lightCubeShader;
+};
+
+DeferredShadingScene setupDeferredShadingScene()
+{
+    yaw = -90;
+    pitch = 0.0;
+    cameraPos = glm::vec3(0.0f, 0.0f, 4.0f);
+    cameraFront = glm::normalize(glm::vec3(0.0f, 0.0f, -1.0f));
+
+    lightPos = glm::vec3(0.0f, 0.0f, 0.0f);
+
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    glEnable(GL_FRAMEBUFFER_SRGB);
+
+    // prepare gBuffer
+    unsigned int gBuffer;
+    glGenFramebuffers(1, &gBuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, gBuffer);
+    unsigned int gPosition, gNormal, gAlbedoSpec;
+
+    // position buffer
+    glGenTextures(1, &gPosition);
+    glBindTexture(GL_TEXTURE_2D, gPosition);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, BUFFER_WIDTH, BUFFER_HEIGHT, 0, GL_RGBA, GL_FLOAT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gPosition, 0);
+
+    // normal buffer
+    glGenTextures(1, &gNormal);
+    glBindTexture(GL_TEXTURE_2D, gNormal);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, BUFFER_WIDTH, BUFFER_HEIGHT, 0, GL_RGBA, GL_FLOAT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, gNormal, 0);
+
+    // color + specular buffer
+    glGenTextures(1, &gAlbedoSpec);
+    glBindTexture(GL_TEXTURE_2D, gAlbedoSpec);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, BUFFER_WIDTH, BUFFER_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, gAlbedoSpec, 0);
+
+    // enable multiple render targets
+    unsigned int attachments[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
+    glDrawBuffers(3, attachments);
+
+    // depth buffer
+    unsigned int rboDepth;
+    glGenRenderbuffers(1, &rboDepth);
+    glBindRenderbuffer(GL_RENDERBUFFER, rboDepth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT, BUFFER_WIDTH, BUFFER_HEIGHT);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rboDepth);
+
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        std::cout << "Framebuffer is not complete!" << std::endl;
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    // load model
+    stbi_set_flip_vertically_on_load(true);
+    Model backpackModel("../resources/backpack/backpack.obj");
+
+    // shaders
+    Shader geometryPassShader("../resources/g_buffer.vs", "../resources/g_buffer.fs");
+    Shader lightingPassShader("../resources/deferred_shading.vs", "../resources/deferred_shading.fs");
+    Shader lightCubeShader("../resources/light_cube.vs", "../resources/light_cube.fs");
+
+    lightingPassShader.use();
+    lightingPassShader.setInt("gPosition", 0);
+    lightingPassShader.setInt("gNormal", 1);
+    lightingPassShader.setInt("gAlbedoSpec", 2);
+    lightingPassShader.setInt("woodTexture", 3);
+
+    struct DeferredShadingScene result = {
+        .gBuffer = gBuffer,
+        .gPosition = gPosition,
+        .gNormal = gNormal,
+        .gAlbedoSpec = gAlbedoSpec,
+        .backpackModel = backpackModel,
+        .geometryPassShader = geometryPassShader,
+        .lightingPassShader = lightingPassShader,
+        .lightCubeShader = lightCubeShader};
+    return result;
+}
+
+void renderDeferredShadingScene(DeferredShadingScene &scene)
+{
+    lightPos.x = sin(elapsedTime * 0.8f) * 1.5f;
+    lightPos.z = cos(elapsedTime * 0.8f) * 1.5f;
+
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    // geometry pass
+    glBindFramebuffer(GL_FRAMEBUFFER, scene.gBuffer);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCREEN_WIDTH / (float)SCREEN_HEIGHT, NEAR_PLANE, FAR_PLANE);
+    glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
+    scene.geometryPassShader.use();
+    scene.geometryPassShader.setMat4("view", view);
+    scene.geometryPassShader.setMat4("projection", projection);
+    glm::mat4 model = glm::mat4(1.0f);
+    model = glm::translate(model, glm::vec3(0.0f, 0.0f, 0.0f));
+    model = glm::scale(model, glm::vec3(0.25f));
+    scene.geometryPassShader.setMat4("model", model);
+    scene.backpackModel.Draw(scene.geometryPassShader);
+    // renderCube();
+
+    // lighting pass
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    scene.lightingPassShader.use();
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, scene.gPosition);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, scene.gNormal);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, scene.gAlbedoSpec);
+    scene.lightingPassShader.setVec3("lightPos", lightPos);
+    scene.lightingPassShader.setVec3("lightDiffuse", glm::vec3(0.6f, 0.6f, 0.6f));
+    scene.lightingPassShader.setVec3("viewPos", cameraPos);
+    renderQuad();
+
+    // copy depth buffer
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, scene.gBuffer);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glBlitFramebuffer(0, 0, BUFFER_WIDTH, BUFFER_HEIGHT, 0, 0, BUFFER_WIDTH, BUFFER_HEIGHT, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    // render point light representation;
+    scene.lightCubeShader.use();
+    scene.lightCubeShader.setMat4("view", view);
+    scene.lightCubeShader.setMat4("projection", projection);
+    scene.lightCubeShader.setVec3("lightColor", glm::vec3(1.0f));
+    model = glm::mat4(1.0f);
+    model = glm::translate(model, lightPos);
+    model = glm::scale(model, glm::vec3(0.12f));
+    scene.lightCubeShader.setMat4("model", model);
+    renderCube();
+}
+
 int main()
 {
     // Create window
@@ -1037,7 +1193,7 @@ int main()
     glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
     glfwSetCursorPosCallback(window, mouse_callback);
     glfwSetScrollCallback(window, scroll_callback);
-    // glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
     {
@@ -1062,8 +1218,9 @@ int main()
     // DirectionalLightShadowsScene scene = setupDirectionalLightShadowsScene();
     // PointLightShadowsScene scene = setupPointLightShadowsScene();
     // NormalMappingScene scene = setupNormalMappingScene();
-    ParallaxMappingScene scene = setupParallaxMappingScene();
+    // ParallaxMappingScene scene = setupParallaxMappingScene();
     // SingleModelScene scene = setupSingleModelScene();
+    DeferredShadingScene scene = setupDeferredShadingScene();
 
     // Render loop
     while (!glfwWindowShouldClose(window))
@@ -1091,8 +1248,9 @@ int main()
         // renderDirectionalLightShadowsScene(scene);
         // renderPointLightShadowsScene(scene);
         // renderNormalMappingScene(scene);
-        renderParallaxMappingScene(scene);
+        // renderParallaxMappingScene(scene);
         // renderSingleModelScene(scene);
+        renderDeferredShadingScene(scene);
 
         glfwSwapBuffers(window);
         glfwPollEvents();

@@ -127,18 +127,18 @@ private:
         {
             aiMaterial *material = scene->mMaterials[mesh->mMaterialIndex];
             vector<Texture> diffuseMaps = loadMaterialTextures(material, aiTextureType_DIFFUSE, "texture_diffuse");
-            if (diffuseMaps.size() > 0)
-                cout << "Nubmer of diffuse maps in a mesh: " << diffuseMaps.size() << endl;
+            // if (diffuseMaps.size() > 0)
+            //     cout << "Number of diffuse maps in a mesh: " << diffuseMaps.size() << endl;
             textures.insert(textures.end(), diffuseMaps.begin(), diffuseMaps.end());
 
             vector<Texture> specularMaps = loadMaterialTextures(material, aiTextureType_SPECULAR, "texture_specular");
-            if (specularMaps.size() > 0)
-                cout << "Number of specular maps in a mesh: " << specularMaps.size() << endl;
+            // if (specularMaps.size() > 0)
+            //     cout << "Number of specular maps in a mesh: " << specularMaps.size() << endl;
             textures.insert(textures.end(), specularMaps.begin(), specularMaps.end());
 
             vector<Texture> normalMaps = loadMaterialTextures(material, aiTextureType_HEIGHT, "texture_normal");
-            if (normalMaps.size() > 0)
-                cout << "Number of normal maps in a mesh: " << normalMaps.size() << endl;
+            // if (normalMaps.size() > 0)
+            //     cout << "Number of normal maps in a mesh: " << normalMaps.size() << endl;
             textures.insert(textures.end(), normalMaps.begin(), normalMaps.end());
         }
 
@@ -223,7 +223,7 @@ unsigned int loadTextureFromFile(char const *path, const string &directory, aiTe
         stbi_image_free(data);
     }
 
-    std::cout << "Texture loaded from " << filename << std::endl;
+    // std::cout << "Texture loaded from " << filename << std::endl;
 
     return textureID;
 }
