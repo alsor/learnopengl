@@ -27,7 +27,7 @@ const unsigned int SCREEN_HEIGHT = 900;
 const unsigned int BUFFER_WIDTH = SCREEN_WIDTH * 2;
 const unsigned int BUFFER_HEIGHT = SCREEN_HEIGHT * 2;
 const float NEAR_PLANE = 0.1f;
-const float FAR_PLANE = 100.0f;
+const float FAR_PLANE = 1000.0f;
 const unsigned int SHADOW_WIDTH = 2048, SHADOW_HEIGHT = 2048;
 
 float deltaTime = 0.0f;
@@ -206,22 +206,30 @@ void renderScene1(Scene1 &scene)
     glDepthFunc(GL_LESS);
 }
 
-struct PlanetAndAsteroids
+struct PlanetAndAsteroidsScene
 {
     unsigned int amount;
-    Shader modelShader;
+    Shader planetShader;
     Shader asteroidShader;
     Model planet;
     Model rock;
 };
 
-PlanetAndAsteroids setupPlanetAndAsteroids()
+PlanetAndAsteroidsScene setupPlanetAndAsteroidsScene()
 {
+    cameraPos = glm::vec3(0.0f, 50.0f, 100.0f);
+    lightPos = glm::vec3(-1.0f, 1.0f, 0.0f);
+
+    yaw = -92.1001;
+    pitch = -18.6;
+    cameraPos = glm::vec3(51.5657f, 38.9345f, 160.366f);
+    cameraFront = glm::normalize(glm::vec3(-0.0347309f, -0.318959f, -0.947132f));
+
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
 
-    Shader modelShader("../resources/diffuse_only.vs", "../resources/diffuse_only.fs");
-    Shader asteroidShader("../resources/instancing.vs", "../resources/instancing.fs");
+    Shader planetShader("../resources/directional_light_only.vs", "../resources/directional_light_only.fs");
+    Shader asteroidShader("../resources/instancing.vs", "../resources/directional_light_only.fs");
 
     Model planet("../resources/planet/planet.obj");
     Model rock("../resources/rock/rock.obj");
@@ -284,9 +292,9 @@ PlanetAndAsteroids setupPlanetAndAsteroids()
         glBindVertexArray(0);
     }
 
-    struct PlanetAndAsteroids scene = {
+    struct PlanetAndAsteroidsScene scene = {
         .amount = amount,
-        .modelShader = modelShader,
+        .planetShader = planetShader,
         .asteroidShader = asteroidShader,
         .planet = planet,
         .rock = rock};
@@ -294,28 +302,41 @@ PlanetAndAsteroids setupPlanetAndAsteroids()
     return scene;
 }
 
-void renderPlanetAndAsteroids(PlanetAndAsteroids &scene)
+void renderPlanetAndAsteroidsScene(PlanetAndAsteroidsScene &scene)
 {
+    lightPos.x = sin(elapsedTime * 0.8f) * 1.5f;
+    lightPos.y = cos(elapsedTime * 0.8f) * 1.5f;
+
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCREEN_WIDTH / (float)SCREEN_HEIGHT, NEAR_PLANE, FAR_PLANE);
     glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
-    scene.modelShader.use();
-    scene.modelShader.setMat4("projection", projection);
-    scene.modelShader.setMat4("view", view);
+    scene.planetShader.use();
+    scene.planetShader.setMat4("projection", projection);
+    scene.planetShader.setMat4("view", view);
+    scene.planetShader.setVec3("viewPos", cameraPos);
+    scene.planetShader.setVec3("dirLight.direction", glm::vec3(-lightPos));
+    scene.planetShader.setVec3("dirLight.ambient", 0.1f);
+    scene.planetShader.setVec3("dirLight.diffuse", 0.9f);
+    scene.planetShader.setVec3("dirLight.specular", 0.5f);
 
     glm::mat4 model = glm::mat4(1.0f);
     model = glm::translate(model, glm::vec3(0.0f, -3.0f, 0.0f));
     model = glm::scale(model, glm::vec3(4.0f, 4.0f, 4.0f));
-    scene.modelShader.setMat4("model", model);
-    scene.modelShader.setInt("texture_diffuse1", 0);
-    scene.planet.Draw(scene.modelShader);
+    scene.planetShader.setMat4("model", model);
+    scene.planetShader.setInt("texture_diffuse1", 0);
+    scene.planet.Draw(scene.planetShader);
 
     scene.asteroidShader.use();
     scene.asteroidShader.setMat4("projection", projection);
     scene.asteroidShader.setMat4("view", view);
-    scene.asteroidShader.setInt("texture_diffuse1", 0);
+    scene.asteroidShader.setInt("material.texture_diffuse1", 0);
+    scene.asteroidShader.setVec3("viewPos", cameraPos);
+    scene.asteroidShader.setVec3("dirLight.direction", glm::vec3(-lightPos));
+    scene.asteroidShader.setVec3("dirLight.ambient", 0.1f);
+    scene.asteroidShader.setVec3("dirLight.diffuse", 0.9f);
+    scene.asteroidShader.setVec3("dirLight.specular", 0.5f);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, scene.rock.textures_loaded[0].id);
     for (unsigned int i = 0; i < scene.rock.meshes.size(); i++)
@@ -1100,7 +1121,6 @@ DeferredShadingScene setupDeferredShadingScene()
     lightingPassShader.setInt("gPosition", 0);
     lightingPassShader.setInt("gNormal", 1);
     lightingPassShader.setInt("gAlbedoSpec", 2);
-    lightingPassShader.setInt("woodTexture", 3);
 
     struct DeferredShadingScene result = {
         .gBuffer = gBuffer,
@@ -1135,7 +1155,6 @@ void renderDeferredShadingScene(DeferredShadingScene &scene)
     model = glm::scale(model, glm::vec3(0.25f));
     scene.geometryPassShader.setMat4("model", model);
     scene.backpackModel.Draw(scene.geometryPassShader);
-    // renderCube();
 
     // lighting pass
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1168,6 +1187,231 @@ void renderDeferredShadingScene(DeferredShadingScene &scene)
     model = glm::scale(model, glm::vec3(0.12f));
     scene.lightCubeShader.setMat4("model", model);
     renderCube();
+}
+
+struct DeferredShadingWithInstancingScene
+{
+    unsigned int amount;
+    Model planet;
+    Model rock;
+    unsigned int gBuffer;
+    unsigned int gPosition;
+    unsigned int gNormal;
+    unsigned int gAlbedoSpec;
+    Shader planetShader;
+    Shader geometryPassShader;
+    Shader lightingPassShader;
+};
+
+DeferredShadingWithInstancingScene setupDeferredShadingWithInstancingScene()
+{
+    lightPos = glm::vec3(-1.0f, 1.0f, 0.0f);
+
+    yaw = -69.4001;
+    pitch = -13;
+    cameraPos = glm::vec3(-5.16829f, 31.836f, 168.59f);
+    cameraFront = glm::normalize(glm::vec3(0.342823f, -0.224951f, -0.912069f));
+
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+
+    // shaders
+    Shader planetShader("../resources/directional_light_only.vs", "../resources/directional_light_only.fs");
+    Shader geometryPassShader("../resources/g_buffer_with_instancing.vs", "../resources/g_buffer_with_instancing.fs");
+    Shader lightingPassShader("../resources/deferred_shading_directional_light_only.vs", "../resources/deferred_shading_directional_light_only.fs");
+    lightingPassShader.use();
+    lightingPassShader.setInt("gPosition", 0);
+    lightingPassShader.setInt("gNormal", 1);
+    lightingPassShader.setInt("gAlbedoSpec", 2);
+
+    // models
+    Model planet("../resources/planet/planet.obj");
+    Model rock("../resources/rock/rock.obj");
+
+    // asteroid belt
+    unsigned int amount = 200000;
+    glm::mat4 *modelMatrices;
+    modelMatrices = new glm::mat4[amount];
+    srand(glfwGetTime());
+    float radius = 175.0;
+    float offset = 45.0f;
+    for (unsigned int i = 0; i < amount; i++)
+    {
+        glm::mat4 model = glm::mat4(1.0f);
+
+        // translate
+        float angle = (float)i / (float)amount * 360.0f;
+        float displacement = (rand() % (int)(2 * offset * 100)) / 100.0f - offset;
+        float x = sin(angle) * radius + displacement;
+        displacement = (rand() % (int)(2 * offset * 100)) / 100.0f - offset;
+        float y = displacement * 0.4f;
+        displacement = (rand() % (int)(2 * offset * 100)) / 100.0f - offset;
+        float z = cos(angle) * radius + displacement;
+        model = glm::translate(model, glm::vec3(x, y, z));
+
+        // scale
+        float scale = (rand() % 20) / 100.0f + 0.05;
+        model = glm::scale(model, glm::vec3(scale));
+
+        // rotate
+        float rotAngle = (rand() % 360);
+        model = glm::rotate(model, rotAngle, glm::vec3(0.4f, 0.6f, 0.8f));
+
+        modelMatrices[i] = model;
+    }
+    // configure instance array
+    unsigned int buffer;
+    glGenBuffers(1, &buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, buffer);
+    glBufferData(GL_ARRAY_BUFFER, amount * sizeof(glm::mat4), &modelMatrices[0], GL_STATIC_DRAW);
+    for (unsigned int i = 0; i < rock.meshes.size(); i++)
+    {
+        unsigned int VAO = rock.meshes[i].VAO;
+        glBindVertexArray(VAO);
+
+        glEnableVertexAttribArray(3);
+        glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(glm::mat4), (void *)0);
+        glEnableVertexAttribArray(4);
+        glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(glm::mat4), (void *)(sizeof(glm::vec4)));
+        glEnableVertexAttribArray(5);
+        glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE, sizeof(glm::mat4), (void *)(2 * sizeof(glm::vec4)));
+        glEnableVertexAttribArray(6);
+        glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, sizeof(glm::mat4), (void *)(3 * sizeof(glm::vec4)));
+
+        glVertexAttribDivisor(3, 1);
+        glVertexAttribDivisor(4, 1);
+        glVertexAttribDivisor(5, 1);
+        glVertexAttribDivisor(6, 1);
+
+        glBindVertexArray(0);
+    }
+
+    // prepare gBuffer
+    unsigned int gBuffer;
+    glGenFramebuffers(1, &gBuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, gBuffer);
+    unsigned int gPosition, gNormal, gAlbedoSpec;
+
+    // position buffer
+    glGenTextures(1, &gPosition);
+    glBindTexture(GL_TEXTURE_2D, gPosition);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, BUFFER_WIDTH, BUFFER_HEIGHT, 0, GL_RGBA, GL_FLOAT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gPosition, 0);
+
+    // normal buffer
+    glGenTextures(1, &gNormal);
+    glBindTexture(GL_TEXTURE_2D, gNormal);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, BUFFER_WIDTH, BUFFER_HEIGHT, 0, GL_RGBA, GL_FLOAT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, gNormal, 0);
+
+    // color + specular buffer
+    glGenTextures(1, &gAlbedoSpec);
+    glBindTexture(GL_TEXTURE_2D, gAlbedoSpec);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, BUFFER_WIDTH, BUFFER_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, gAlbedoSpec, 0);
+
+    // enable multiple render targets
+    unsigned int attachments[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
+    glDrawBuffers(3, attachments);
+
+    // depth buffer
+    unsigned int rboDepth;
+    glGenRenderbuffers(1, &rboDepth);
+    glBindRenderbuffer(GL_RENDERBUFFER, rboDepth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT, BUFFER_WIDTH, BUFFER_HEIGHT);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rboDepth);
+
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        std::cout << "Framebuffer is not complete!" << std::endl;
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    struct DeferredShadingWithInstancingScene scene = {
+        .amount = amount,
+        .planet = planet,
+        .rock = rock,
+        .gBuffer = gBuffer,
+        .gPosition = gPosition,
+        .gNormal = gNormal,
+        .gAlbedoSpec = gAlbedoSpec,
+        .planetShader = planetShader,
+        .geometryPassShader = geometryPassShader,
+        .lightingPassShader = lightingPassShader};
+
+    return scene;
+}
+
+void renderDeferredShadingWithInstacingScene(DeferredShadingWithInstancingScene &scene)
+{
+    lightPos.x = sin(elapsedTime * 0.8f) * 1.5f;
+    lightPos.y = cos(elapsedTime * 0.8f) * 1.5f;
+
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    // gBuffer pass
+    glBindFramebuffer(GL_FRAMEBUFFER, scene.gBuffer);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCREEN_WIDTH / (float)SCREEN_HEIGHT, NEAR_PLANE, FAR_PLANE);
+    glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
+    scene.geometryPassShader.use();
+    scene.geometryPassShader.setMat4("projection", projection);
+    scene.geometryPassShader.setMat4("view", view);
+    scene.geometryPassShader.setInt("texture_diffuse1", 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, scene.rock.textures_loaded[0].id);
+
+    for (unsigned int i = 0; i < scene.rock.meshes.size(); i++)
+    {
+        glBindVertexArray(scene.rock.meshes[i].VAO);
+        glDrawElementsInstanced(GL_TRIANGLES, (unsigned int)scene.rock.meshes[i].indices.size(), GL_UNSIGNED_INT, 0, scene.amount);
+        glBindVertexArray(0);
+    }
+
+    // lighting pass
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    scene.lightingPassShader.use();
+    scene.lightingPassShader.setVec3("viewPos", cameraPos);
+    scene.lightingPassShader.setVec3("dirLight.direction", glm::vec3(-lightPos));
+    scene.lightingPassShader.setVec3("dirLight.ambient", 0.1f);
+    scene.lightingPassShader.setVec3("dirLight.diffuse", 0.9f);
+    scene.lightingPassShader.setVec3("dirLight.specular", 0.5f);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, scene.gPosition);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, scene.gNormal);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, scene.gAlbedoSpec);
+    renderQuad();
+
+    // copy depth buffer
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, scene.gBuffer);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glBlitFramebuffer(0, 0, BUFFER_WIDTH, BUFFER_HEIGHT, 0, 0, BUFFER_WIDTH, BUFFER_HEIGHT, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    // render planet
+    scene.planetShader.use();
+    scene.planetShader.setMat4("projection", projection);
+    scene.planetShader.setMat4("view", view);
+    scene.planetShader.setVec3("viewPos", cameraPos);
+    scene.planetShader.setVec3("dirLight.direction", glm::vec3(-lightPos));
+    scene.planetShader.setVec3("dirLight.ambient", 0.1f);
+    scene.planetShader.setVec3("dirLight.diffuse", 0.9f);
+    scene.planetShader.setVec3("dirLight.specular", 0.5f);
+    glm::mat4 model = glm::mat4(1.0f);
+    model = glm::translate(model, glm::vec3(0.0f, -3.0f, 0.0f));
+    model = glm::scale(model, glm::vec3(4.0f, 4.0f, 4.0f));
+    scene.planetShader.setMat4("model", model);
+    scene.planet.Draw(scene.planetShader);
 }
 
 int main()
@@ -1214,13 +1458,14 @@ int main()
     // glEnable(GL_MULTISAMPLE);
 
     // Scene1 scene = setupScene1();
-    // PlanetAndAsteroids scene = setupPlanetAndAsteroids();
+    // PlanetAndAsteroidsScene scene = setupPlanetAndAsteroidsScene();
     // DirectionalLightShadowsScene scene = setupDirectionalLightShadowsScene();
     // PointLightShadowsScene scene = setupPointLightShadowsScene();
     // NormalMappingScene scene = setupNormalMappingScene();
     // ParallaxMappingScene scene = setupParallaxMappingScene();
     // SingleModelScene scene = setupSingleModelScene();
-    DeferredShadingScene scene = setupDeferredShadingScene();
+    // DeferredShadingScene scene = setupDeferredShadingScene();
+    DeferredShadingWithInstancingScene scene = setupDeferredShadingWithInstancingScene();
 
     // Render loop
     while (!glfwWindowShouldClose(window))
@@ -1244,13 +1489,14 @@ int main()
 
         // render scene
         // renderScene1(scene);
-        // renderPlanetAndAsteroids(scene);
+        // renderPlanetAndAsteroidsScene(scene);
         // renderDirectionalLightShadowsScene(scene);
         // renderPointLightShadowsScene(scene);
         // renderNormalMappingScene(scene);
         // renderParallaxMappingScene(scene);
         // renderSingleModelScene(scene);
-        renderDeferredShadingScene(scene);
+        // renderDeferredShadingScene(scene);
+        renderDeferredShadingWithInstacingScene(scene);
 
         glfwSwapBuffers(window);
         glfwPollEvents();
