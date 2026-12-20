@@ -7,6 +7,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <random>
 
 void framebuffer_size_callback(GLFWwindow *window, int width, int height);
 void processInput(GLFWwindow *window);
@@ -486,7 +487,7 @@ void renderDirectionalLightShadowsScene(DirectionalLightShadowsScene scene)
 
     // reset for rendering to screen
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, SCREEN_WIDTH * 2, SCREEN_HEIGHT * 2);
+    glViewport(0, 0, BUFFER_WIDTH, BUFFER_HEIGHT);
     glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -676,7 +677,7 @@ void renderPointLightShadowsScene(PointLightShadowsScene scene)
 
     // reset for rendering to screen
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, SCREEN_WIDTH * 2, SCREEN_HEIGHT * 2);
+    glViewport(0, 0, BUFFER_WIDTH, BUFFER_HEIGHT);
     glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -905,7 +906,7 @@ void renderSingleModelScene(SingleModelScene &scene)
 
     // reset for rendering to screen
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, SCREEN_WIDTH * 2, SCREEN_HEIGHT * 2);
+    glViewport(0, 0, BUFFER_WIDTH, BUFFER_HEIGHT);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -1414,6 +1415,258 @@ void renderDeferredShadingWithInstacingScene(DeferredShadingWithInstancingScene 
     scene.planet.Draw(scene.planetShader);
 }
 
+struct SSAOScene
+{
+    unsigned int gBuffer;
+    unsigned int ssaoFBO;
+    unsigned int ssaoBlurFBO;
+    unsigned int gPosition;
+    unsigned int gNormal;
+    unsigned int gAlbedoSpec;
+    unsigned int noiseTexture;
+    unsigned int ssaoColorBuffer;
+    unsigned int ssaoBlurColorBuffer;
+    Shader geometryPassShader;
+    Shader ssaoShader;
+    Shader ssaoBlurShader;
+    Shader lightingPassShader;
+    Model backpackModel;
+};
+
+float ourLerp(float a, float b, float f)
+{
+    return a + f * (b - a);
+}
+
+SSAOScene setupSSAOScene()
+{
+    lightPos = glm::vec3(2.0, 4.0, -2.0);
+
+    yaw = -215.465;
+    pitch = -23.7766;
+    cameraPos = glm::vec3(6.04198f, 3.48352f, -4.70943f);
+    cameraFront = glm::normalize(glm::vec3(-0.745341f, -0.403171f, 0.530961f));
+
+    glEnable(GL_DEPTH_TEST);
+
+    Shader geometryPassShader("../resources/g_buffer_in_view_space.vs", "../resources/g_buffer_albedo_only.fs");
+    Shader ssaoShader("../resources/full_screen_quad.vs", "../resources/ssao.fs");
+    Shader ssaoBlurShader("../resources/full_screen_quad.vs", "../resources/ssao_blur.fs");
+    Shader lightingPassShader("../resources/full_screen_quad.vs", "../resources/ssao_lighting.fs");
+
+    Model backpackModel("../resources/backpack/backpack.obj");
+
+    // prepare gBuffer
+    unsigned int gBuffer;
+    glGenFramebuffers(1, &gBuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, gBuffer);
+    unsigned int gPosition, gNormal, gAlbedoSpec;
+
+    // position buffer
+    glGenTextures(1, &gPosition);
+    glBindTexture(GL_TEXTURE_2D, gPosition);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, BUFFER_WIDTH, BUFFER_HEIGHT, 0, GL_RGBA, GL_FLOAT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gPosition, 0);
+
+    // normal buffer
+    glGenTextures(1, &gNormal);
+    glBindTexture(GL_TEXTURE_2D, gNormal);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, BUFFER_WIDTH, BUFFER_HEIGHT, 0, GL_RGBA, GL_FLOAT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, gNormal, 0);
+
+    // color + specular buffer
+    glGenTextures(1, &gAlbedoSpec);
+    glBindTexture(GL_TEXTURE_2D, gAlbedoSpec);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, BUFFER_WIDTH, BUFFER_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, gAlbedoSpec, 0);
+
+    // enable multiple render targets
+    unsigned int attachments[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
+    glDrawBuffers(3, attachments);
+
+    // depth buffer
+    unsigned int rboDepth;
+    glGenRenderbuffers(1, &rboDepth);
+    glBindRenderbuffer(GL_RENDERBUFFER, rboDepth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT, BUFFER_WIDTH, BUFFER_HEIGHT);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rboDepth);
+
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        std::cout << "gBuffer is not complete!" << std::endl;
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    // SSAO frambuffers
+    unsigned int ssaoFBO, ssaoBlurFBO;
+    unsigned int ssaoColorBuffer, ssaoBlurColorBuffer;
+
+    glGenFramebuffers(1, &ssaoFBO);
+    glGenFramebuffers(1, &ssaoBlurFBO);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, ssaoFBO);
+    glGenTextures(1, &ssaoColorBuffer);
+    glBindTexture(GL_TEXTURE_2D, ssaoColorBuffer);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, BUFFER_WIDTH, BUFFER_HEIGHT, 0, GL_RED, GL_FLOAT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssaoColorBuffer, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        std::cout << "SSAO Framebuffer is not complete!" << std::endl;
+
+    glBindFramebuffer(GL_FRAMEBUFFER, ssaoBlurFBO);
+    glGenTextures(1, &ssaoBlurColorBuffer);
+    glBindTexture(GL_TEXTURE_2D, ssaoBlurColorBuffer);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, BUFFER_WIDTH, BUFFER_HEIGHT, 0, GL_RED, GL_FLOAT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssaoBlurColorBuffer, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        std::cout << "SSAO Blur Framebuffer is not complete!" << std::endl;
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    // generate sample kernel
+    std::uniform_real_distribution<GLfloat> randomFloats(0.0, 1.0);
+    std::default_random_engine generator;
+    // std::vector<glm::vec3> ssaoKernel;
+    ssaoShader.use();
+    for (unsigned int i = 0; i < 64; ++i)
+    {
+        glm::vec3 sample(randomFloats(generator) * 2.0 - 1.0, randomFloats(generator) * 2.0 - 1.0, randomFloats(generator));
+        sample = glm::normalize(sample);
+        sample *= randomFloats(generator);
+
+        float scale = float(i) / 64.0f;
+        scale = ourLerp(0.1f, 1.0f, scale * scale);
+        sample *= scale;
+        // ssaoKernel.push_back(sample);
+        ssaoShader.setVec3("samples[" + std::to_string(i) + "]", sample);
+    }
+
+    // generate noise texture
+    std::vector<glm::vec3> ssaoNoise;
+    for (unsigned int i = 0; i < 16; i++)
+    {
+        glm::vec3 noise(randomFloats(generator) * 2.0 - 1.0, randomFloats(generator) * 2.0 - 1.0, 0.0f);
+        ssaoNoise.push_back(noise);
+    }
+    unsigned int noiseTexture;
+    glGenTextures(1, &noiseTexture);
+    glBindTexture(GL_TEXTURE_2D, noiseTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4, 4, 0, GL_RGB, GL_FLOAT, &ssaoNoise[0]);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+
+    ssaoShader.use();
+    ssaoShader.setInt("gPosition", 0);
+    ssaoShader.setInt("gNormal", 1);
+    ssaoShader.setInt("texNoise", 2);
+
+    ssaoBlurShader.use();
+    ssaoBlurShader.setInt("ssaoInput", 0);
+
+    lightingPassShader.use();
+    lightingPassShader.setInt("gPosition", 0);
+    lightingPassShader.setInt("gNormal", 1);
+    lightingPassShader.setInt("gAlbedo", 2);
+    lightingPassShader.setInt("ssao", 3);
+
+    struct SSAOScene result = {
+        .gBuffer = gBuffer,
+        .ssaoFBO = ssaoFBO,
+        .ssaoBlurFBO = ssaoBlurFBO,
+        .gPosition = gPosition,
+        .gNormal = gNormal,
+        .gAlbedoSpec = gAlbedoSpec,
+        .noiseTexture = noiseTexture,
+        .ssaoColorBuffer = ssaoColorBuffer,
+        .ssaoBlurColorBuffer = ssaoBlurColorBuffer,
+        .geometryPassShader = geometryPassShader,
+        .ssaoShader = ssaoShader,
+        .ssaoBlurShader = ssaoBlurShader,
+        .lightingPassShader = lightingPassShader,
+        .backpackModel = backpackModel};
+    return result;
+}
+
+void renderSSAOScene(SSAOScene &scene)
+{
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    // geometry pass
+    glBindFramebuffer(GL_FRAMEBUFFER, scene.gBuffer);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCREEN_WIDTH / (float)SCREEN_HEIGHT, 0.1f, 50.0f);
+    glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
+    scene.geometryPassShader.use();
+    scene.geometryPassShader.setMat4("projection", projection);
+    scene.geometryPassShader.setMat4("view", view);
+    // room
+    glm::mat4 model = glm::mat4(1.0f);
+    model = glm::translate(model, glm::vec3(0.0f, 7.0f, 0.0f));
+    model = glm::scale(model, glm::vec3(7.5f, 7.5f, 7.5f));
+    scene.geometryPassShader.setMat4("model", model);
+    scene.geometryPassShader.setBool("invertedNormals", 1);
+    renderCube();
+    scene.geometryPassShader.setBool("invertedNormals", 0);
+    // backpack model
+    model = glm::mat4(1.0f);
+    model = glm::translate(model, glm::vec3(0.0f, 0.5f, 0.0f));
+    model = glm::rotate(model, glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+    model = glm::scale(model, glm::vec3(1.0f));
+    scene.geometryPassShader.setMat4("model", model);
+    scene.backpackModel.Draw(scene.geometryPassShader);
+
+    // generate SSAO texture
+    glBindFramebuffer(GL_FRAMEBUFFER, scene.ssaoFBO);
+    glClear(GL_COLOR_BUFFER_BIT);
+    scene.ssaoShader.use();
+    scene.ssaoShader.setMat4("projection", projection);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, scene.gPosition);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, scene.gNormal);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, scene.noiseTexture);
+    renderQuad();
+
+    // blur SSAO texture to remove noise
+    glBindFramebuffer(GL_FRAMEBUFFER, scene.ssaoBlurFBO);
+    glClear(GL_COLOR_BUFFER_BIT);
+    scene.ssaoBlurShader.use();
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, scene.ssaoColorBuffer);
+    renderQuad();
+
+    // lighting pass
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    scene.lightingPassShader.use();
+    glm::vec3 lightPosViewSpace = glm::vec3(view * glm::vec4(lightPos, 1.0f));
+    scene.lightingPassShader.setVec3("light.Position", lightPosViewSpace);
+    scene.lightingPassShader.setVec3("light.Color", glm::vec3(0.2, 0.2, 0.7));
+    scene.lightingPassShader.setFloat("light.Linear", 0.09f);
+    scene.lightingPassShader.setFloat("light.Quadratic", 0.032f);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, scene.gPosition);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, scene.gNormal);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, scene.gAlbedoSpec);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, scene.ssaoBlurColorBuffer);
+    renderQuad();
+}
+
 int main()
 {
     // Create window
@@ -1465,7 +1718,8 @@ int main()
     // ParallaxMappingScene scene = setupParallaxMappingScene();
     // SingleModelScene scene = setupSingleModelScene();
     // DeferredShadingScene scene = setupDeferredShadingScene();
-    DeferredShadingWithInstancingScene scene = setupDeferredShadingWithInstancingScene();
+    // DeferredShadingWithInstancingScene scene = setupDeferredShadingWithInstancingScene();
+    SSAOScene scene = setupSSAOScene();
 
     // Render loop
     while (!glfwWindowShouldClose(window))
@@ -1496,7 +1750,8 @@ int main()
         // renderParallaxMappingScene(scene);
         // renderSingleModelScene(scene);
         // renderDeferredShadingScene(scene);
-        renderDeferredShadingWithInstacingScene(scene);
+        // renderDeferredShadingWithInstacingScene(scene);
+        renderSSAOScene(scene);
 
         glfwSwapBuffers(window);
         glfwPollEvents();
